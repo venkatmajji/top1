@@ -27,7 +27,7 @@ hist_client = StockHistoricalDataClient(ALPACA_KEY, ALPACA_SECRET)
 # ---------- live helpers ----------
 
 def get_intraday_vol_ratio(symbol: str, window_days: int = 30, slice_minutes: int = 15) -> float:
-    """Volume in current *slice_minutes* bar / 30-day avg volume for that slice."""
+    # Volume in current *slice_minutes* bar / 30-day avg volume for that slice.
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=window_days)
     req = StockBarsRequest(
