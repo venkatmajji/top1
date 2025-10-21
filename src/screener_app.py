@@ -48,7 +48,7 @@ def get_intraday_vol_ratio(symbol: str, window_days: int = 30, slice_minutes: in
 
 
 def get_spread_pct(symbol: str) -> float:
-    """Return latest bid-ask spread as % of mid-price using Alpaca latest quote."""
+    # Return latest bid-ask spread as % of mid-price using Alpaca latest quote.
     quote = hist_client.get_stock_latest_quote(symbol)
     if quote.bid_price and quote.ask_price:
         mid = (quote.bid_price + quote.ask_price) / 2
