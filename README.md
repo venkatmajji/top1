@@ -56,10 +56,10 @@ top1/
 git clone https://github.com/yourusername/1percent.git
 cd 1percent
 
-2. Install Dependencies
+## 2. Install Dependencies
 pip install -r requirements.txt
 
-3. Configure Secrets
+## 3. Configure Secrets
 
 Create .env or .streamlit/secrets.toml file:
 
@@ -72,7 +72,7 @@ DEFAULT_MIN_SCORE = 3
 ALPACA_API_KEY = "your_key"
 ALPACA_SECRET_KEY = "your_secret"
 
-▶️ Run the App
+### ▶️ Run the App
 streamlit run src/screener_app.py
 
 ☁️ Deployment Options
@@ -81,7 +81,7 @@ Streamlit Cloud: Use secrets.toml for credentials
 
 Docker: Convert .env to environment variables and build container
 
-📈 Future Enhancements
+### 📈 Future Enhancements
 
 Backtest historical picks (dummy trade simulator)
 
@@ -91,7 +91,7 @@ Slack/Discord alerts
 
 Portfolio analytics dashboard
 
-💡 Credits
+###💡 Credits
 
 Created by Bhaskar Majji
 
