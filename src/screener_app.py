@@ -27,7 +27,7 @@ hist_client = StockHistoricalDataClient(ALPACA_KEY, ALPACA_SECRET)
 # ---------- live helpers ----------
 
 def get_intraday_vol_ratio(symbol: str, window_days: int = 30, slice_minutes: int = 15) -> float:
-    """Volume in current *slice_minutes* bar / 30‑day avg volume for that slice."""
+    """Volume in current *slice_minutes* bar / 30-day avg volume for that slice."""
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=window_days)
     req = StockBarsRequest(
@@ -42,13 +42,13 @@ def get_intraday_vol_ratio(symbol: str, window_days: int = 30, slice_minutes: in
     # latest completed slice (exclude partial bar)
     latest_ts = bars.index.max()
     latest_vol = bars.loc[latest_ts, "volume"]
-    # average vol for same clock‑time slice across history
+    # average vol for same clock-time slice across history
     mean_vol = bars.groupby(bars.index.time)["volume"].mean().loc[latest_ts.time()]
     return float(latest_vol / mean_vol) if mean_vol else 0.0
 
 
 def get_spread_pct(symbol: str) -> float:
-    """Return latest bid‑ask spread as % of mid‑price using Alpaca latest quote."""
+    """Return latest bid-ask spread as % of mid-price using Alpaca latest quote."""
     quote = hist_client.get_stock_latest_quote(symbol)
     if quote.bid_price and quote.ask_price:
         mid = (quote.bid_price + quote.ask_price) / 2
