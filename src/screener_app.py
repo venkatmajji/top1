@@ -30,7 +30,7 @@ if not ALPACA_KEY or not ALPACA_SECRET:
    st.error("Alpaca API keys missing – add to environment or secrets.toml")
    st.stop()
 
-hist_client  = StockHistoricalDataClient(ALPACA_KEY, ALPACA_SECRET)
+hist_client = StockHistoricalDataClient(ALPACA_KEY, ALPACA_SECRET)
 
 # ---------- live helpers ----------
 
