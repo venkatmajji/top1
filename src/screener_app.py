@@ -15,7 +15,7 @@ from alpaca.data.timeframe import TimeFrame
 # ---------- Alpaca Setup ----------
 ALPACA_KEY = os.getenv("ALPACA_KEY", st.secrets.get("alpaca_key"))
 ALPACA_SECRET = os.getenv("ALPACA_SECRET", st.secrets.get("alpaca_secret"))
-APCA_API_BASE_URL = os.getenv("APCA_API_BASE_URL", "https://paper-api.alpaca.markets")
+APCA_API_BASE_URL = os.getenv("APCA_API_BASE_URL", "https://paper-api.alpaca.markets/v2")
 
 if not ALPACA_KEY or not ALPACA_SECRET:
     st.error("Alpaca API keys missing – add to environment or secrets.toml")
@@ -116,7 +116,7 @@ def screen_stocks(symbols):
 
 # ---------- UI ----------
 st.set_page_config(page_title="1% Screener", layout="wide")
-st.title("📈 1Percent Stock Screener")
+st.title("📈 1Percent Stock Screener V11.0")
 
 symbols = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AMD", "CRM", "ADBE"]
 
