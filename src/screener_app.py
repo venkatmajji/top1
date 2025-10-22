@@ -70,7 +70,7 @@ def screen_stocks(symbols):
 
 # -------------- Streamlit UI --------------
 st.set_page_config(page_title="1% Screener", layout="centered")
-st.title("\ud83d\udcca 1% Daily Screener")
+st.title("📊 1% Daily Screener")
 
 symbols = st.text_area("Enter comma-separated tickers:",
                        value="AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,CRM,ADBE")
