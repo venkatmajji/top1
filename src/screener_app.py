@@ -1,90 +1,146 @@
-# screener_app.py – 1% Upside Screener (v9 – Alpaca integration)
-
-"""
-Adds working Alpaca-py calls for:
-1. get_intraday_vol_ratio() – compares live 15-min volume to the 30-day
-   average for the same 15-min slice.
-2. get_spread_pct() – fetches latest bid/ask and returns spread %.
-
-Requires environment variables (or Streamlit secrets) – 
-ALPACA_KEY, ALPACA_SECRET, and APCA_API_BASE_URL set to either
-https://paper-api.alpaca.markets or the live endpoint.
-
-Install:
-pip install alpaca-py==0.6.0 yfinance pandas streamlit
-"""
-
-from __future__ import annotations
 import os
-from datetime import datetime, timezone, timedelta
-
 import pandas as pd
-import yfinance as yf
 import streamlit as st
+import yfinance as yf
+from datetime import datetime, timezone, timedelta
+from alpaca.data.historical import StockHistoricalDataClient, StockBarsRequest, StockQuoteRequest
+from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
+# -----------------------
+# ✅ SETUP + TITLE
+# -----------------------
+st.set_page_config(page_title="1Percent Screener", layout="wide")
 st.title("📈 1Percent Stock Screener")
 st.write("Debug: App started running.")
 
-from alpaca.data.historical.stock import StockHistoricalDataClient
-from alpaca.data.requests import StockBarsRequest, StockLatestQuoteRequest
-from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
-
-# ---------- Alpaca credentials ----------
+# -----------------------
+# ✅ API Keys
+# -----------------------
 ALPACA_KEY = os.getenv("ALPACA_KEY", st.secrets.get("alpaca_key"))
 ALPACA_SECRET = os.getenv("ALPACA_SECRET", st.secrets.get("alpaca_secret"))
-APCA_API_BASE_URL = os.getenv("APCA_API_BASE_URL", "https://paper-api.alpaca.markets/v2")
 
 if not ALPACA_KEY or not ALPACA_SECRET:
-    st.error("Alpaca API keys missing – add to environment or .streamlit/secrets.toml")
+    st.error("❌ Alpaca keys missing. Set in .env or .streamlit/secrets.toml")
     st.stop()
 
-# Initialize Alpaca client
 hist_client = StockHistoricalDataClient(ALPACA_KEY, ALPACA_SECRET)
 
-# ---------- Live intraday volume comparison ----------
+# -----------------------
+# ✅ Helpers
+# -----------------------
+
+def ema(series, window):
+    return series.ewm(span=window, adjust=False).mean()
+
+def rsi(series, period=14):
+    delta = series.diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=period).mean()
+    rs = gain / loss
+    return 100 - (100 / (1 + rs))
+
 def get_intraday_vol_ratio(symbol: str, window_days: int = 30, slice_minutes: int = 15) -> float:
-    """Volume in current *slice_minutes* bar / 30-day avg volume for that slice."""
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=window_days)
-    try:
-        req = StockBarsRequest(
-            symbol_or_symbols=symbol,
-            timeframe=TimeFrame(slice_minutes, TimeFrameUnit.Minute),
-            start=start,
-            end=now,
-        )
-        bars = hist_client.get_stock_bars(req).df
-        if bars.empty:
-            return 0.0
-        # Latest completed bar (not partial)
-        latest_ts = bars.index.max()
-        latest_vol = bars.loc[latest_ts, "volume"]
-        # Mean volume for same time-of-day across days
-        mean_vol = bars.groupby(bars.index.time)["volume"].mean().loc[latest_ts.time()]
-        return float(latest_vol / mean_vol) if mean_vol else 0.0
-    except Exception as e:
-        st.warning(f"{symbol} volume check failed: {e}")
-        return 0.0
+    req = StockBarsRequest(
+        symbol_or_symbols=symbol,
+        timeframe=TimeFrame(slice_minutes, TimeFrameUnit.Minute),
+        start=start,
+        end=now
+    )
+    bars = hist_client.get_stock_bars(req).df
+    if bars.empty: return 0.0
+    latest_ts = bars.index.max()
+    latest_vol = bars.loc[latest_ts, "volume"]
+    mean_vol = bars.groupby(bars.index.time)["volume"].mean().loc[latest_ts.time()]
+    return float(latest_vol / mean_vol) if mean_vol else 0.0
 
-# ---------- Live bid/ask spread ----------
 def get_spread_pct(symbol: str) -> float:
-    """Return latest bid-ask spread as % of mid-price using Alpaca latest quote."""
-    try:
-        req = StockLatestQuoteRequest(symbol_or_symbols=symbol)
-        quote = hist_client.get_stock_latest_quote(req)[symbol]
-        if quote.bid_price and quote.ask_price:
-            mid = (quote.bid_price + quote.ask_price) / 2
-            return float((quote.ask_price - quote.bid_price) / mid)
-        return 9.99  # fail filter
-    except Exception as e:
-        st.warning(f"{symbol} quote check failed: {e}")
-        return 9.99
+    quote = hist_client.get_stock_latest_quote(symbol)
+    if quote.bid_price and quote.ask_price:
+        mid = (quote.bid_price + quote.ask_price) / 2
+        return float((quote.ask_price - quote.bid_price) / mid)
+    return 9.99
 
-# ---------- Recent SPY move (context filter) ----------
-def spy_recent_return(minutes: int = 30) -> float:
-    bars = yf.download("SPY", period="1d", interval="5m", progress=False)
-    if len(bars) < minutes // 5 + 1:
-        return 0.0
-    recent = bars["Close"].pct_change().tail(minutes // 5)
-    return float((recent + 1).prod() - 1)
-st.write("✅ End of script reached.")
+# -----------------------
+# ✅ Screener Logic
+# -----------------------
+
+DEFAULT_TICKERS = "AAPL,MSFT,AMZN,NVDA,GOOGL,META,TSLA,AMD,CRM,ADBE"
+ATR_PCT_THRESHOLD = float(st.secrets.get("ATR_PCT_THRESHOLD", 0.015))
+VOLUME_MULT = float(st.secrets.get("VOLUME_MULT", 1.5))
+UP_PCT_DAYS = float(st.secrets.get("UP_PCT_DAYS", 0.3))
+DEFAULT_MIN_SCORE = int(st.secrets.get("DEFAULT_MIN_SCORE", 3))
+
+def screen_stocks(tickers):
+    top_rows = []
+    for ticker in tickers:
+        try:
+            df = yf.download(ticker, period="6mo", interval="1d", progress=False)
+            if df.empty or len(df) < 50:
+                st.warning(f"⚠️ {ticker}: insufficient data.")
+                continue
+
+            close_series = df["Close"].dropna()
+            close = float(close_series.iat[-1])
+            ema50 = float(ema(close_series, 50).iat[-1])
+            ema200 = float(ema(close_series, 200).iat[-1])
+            rsi_val = float(rsi(close_series).iat[-1])
+            macd = ema(close_series, 12) - ema(close_series, 26)
+            macd_cross = macd.diff().iat[-1] > 0
+
+            pct_up = (df["Close"].pct_change() > 0.01).rolling(20).mean().iat[-1]
+            atr = df["High"] - df["Low"]
+            atr_pct = atr.rolling(14).mean().iat[-1] / close
+
+            vol_ratio = get_intraday_vol_ratio(ticker)
+            spread_pct = get_spread_pct(ticker)
+
+            score = sum([
+                close > ema50 > ema200,
+                rsi_val > 55,
+                macd_cross,
+                vol_ratio > VOLUME_MULT,
+                pct_up > UP_PCT_DAYS,
+                atr_pct > ATR_PCT_THRESHOLD
+            ])
+
+            row = {
+                "Ticker": ticker,
+                "Price": round(close, 2),
+                "Score": score,
+                "RSI": int(rsi_val),
+                "Vol×20": round(vol_ratio, 2),
+                "%Up1%(20d)": f"{int(pct_up * 100)}%",
+                "ATR%": f"{atr_pct * 100:.2f}%"
+            }
+
+            top_rows.append(row)
+        except Exception as e:
+            st.warning(f"❌ {ticker} error: {e}")
+            continue
+
+    return pd.DataFrame(top_rows)
+
+# -----------------------
+# ✅ UI
+# -----------------------
+
+st.sidebar.header("⚙️ Settings")
+user_tickers = st.sidebar.text_area("Tickers (comma-separated)", DEFAULT_TICKERS)
+tickers = [t.strip().upper() for t in user_tickers.split(",") if t.strip()]
+min_score = st.sidebar.slider("Minimum Score", 0, 6, DEFAULT_MIN_SCORE)
+
+if st.sidebar.button("▶️ Run Screener"):
+    st.write(f"• ATR% ≥ {ATR_PCT_THRESHOLD*100:.2f}%  • Vol > {VOLUME_MULT}× avg  • UpDays > {int(UP_PCT_DAYS*100)}%")
+    with st.spinner("Running screener..."):
+        df = screen_stocks(tickers)
+
+    if df.empty:
+        st.warning("⚠️ No qualifying stocks found.")
+    else:
+        top_df = df[df["Score"] >= min_score].sort_values("Score", ascending=False)
+        st.subheader(f"Top Candidates (Score ≥ {min_score})")
+        st.dataframe(top_df, use_container_width=True)
+
+st.success("✅ End of script reached.")
