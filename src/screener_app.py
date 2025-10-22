@@ -1,35 +1,34 @@
-# screener_app.py – 1% Upside Screener (v10.3 – No Series ambiguity)
+# screener_app.py – 1% Upside Screener (v10.6 – final scalar-safe + debug)
 """
 A Streamlit app that screens for stocks likely to move +1% intraday,
 using YFinance historical data and Alpaca intraday metrics.
 
-✅ Features:
-- Trend: Price > EMA50 > EMA200
-- RSI > 55
-- MACD crossover
-- Volume multiplier (intraday vs 30-day avg)
-- % of Up Days > +1%
-- ATR% volatility filter
-- Optional Alpaca spread & volume normalization
+✅ Fixes in v10.6:
+- All Series → scalar .item() unwrapping
+- No chained comparisons
+- Explicit bool() casting
+- Debug mode prints types + values for diagnostics
 """
 
 from __future__ import annotations
 import os
 from datetime import datetime, timezone, timedelta
+import warnings
 import pandas as pd
 import streamlit as st
 import yfinance as yf
 
-# Alpaca v1.7+ imports
+# Alpaca imports
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
 
 # -----------------------
-# Streamlit setup
+# Setup
 # -----------------------
+warnings.filterwarnings("ignore", category=FutureWarning)
 st.set_page_config(page_title="1Percent Screener", layout="wide")
-st.title("📈 1Percent Stock Screener (v10.3)")
+st.title("📈 1Percent Stock Screener (v10.6)")
 
 # -----------------------
 # Alpaca credentials
@@ -44,7 +43,7 @@ if not ALPACA_KEY or not ALPACA_SECRET:
 hist_client = StockHistoricalDataClient(ALPACA_KEY, ALPACA_SECRET)
 
 # -----------------------
-# Helper functions
+# Helpers
 # -----------------------
 def ema(series: pd.Series, window: int) -> pd.Series:
     return series.ewm(span=window, adjust=False).mean()
@@ -57,7 +56,6 @@ def rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return 100 - (100 / (1 + rs))
 
 def _normalize_alpaca_df(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
-    """Ensure Alpaca data has single-level DatetimeIndex."""
     if df.empty:
         return df
     if isinstance(df.index, pd.MultiIndex):
@@ -70,7 +68,6 @@ def _normalize_alpaca_df(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
     return df.sort_index()
 
 def get_intraday_vol_ratio(symbol: str, window_days: int = 30, slice_minutes: int = 15) -> float:
-    """Volume in current slice vs. 30-day average for same time of day."""
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=window_days)
     try:
@@ -95,11 +92,10 @@ def get_intraday_vol_ratio(symbol: str, window_days: int = 30, slice_minutes: in
         return 0.0
 
 def get_spread_pct(symbol: str) -> float:
-    """Placeholder: replace with Alpaca quote API later."""
-    return 0.001  # ~0.1% default spread
+    """Placeholder for Alpaca quote API."""
+    return 0.001
 
 def spy_recent_return(minutes: int = 30) -> float:
-    """Recent SPY % change (for context)."""
     bars = yf.download("SPY", period="1d", interval="5m", progress=False)
     if len(bars) < minutes // 5 + 1:
         return 0.0
@@ -115,38 +111,54 @@ VOLUME_MULT = float(st.secrets.get("VOLUME_MULT", 1.5))
 UP_PCT_DAYS = float(st.secrets.get("UP_PCT_DAYS", 0.3))
 DEFAULT_MIN_SCORE = int(st.secrets.get("DEFAULT_MIN_SCORE", 3))
 
-def screen_stocks(tickers: list[str]) -> pd.DataFrame:
+def screen_stocks(tickers: list[str], debug=False) -> pd.DataFrame:
     rows = []
     for ticker in tickers:
         try:
             df = yf.download(ticker, period="6mo", interval="1d", progress=False, auto_adjust=False)
             if df.empty or len(df) < 50:
-                st.warning(f"⚠️ {ticker}: insufficient daily history.")
+                if debug: st.info(f"{ticker}: insufficient daily history.")
                 continue
 
             close_s = df["Close"].dropna()
-            price = float(close_s.iloc[-1])
-            ema50_val = float(ema(close_s, 50).iloc[-1])
-            ema200_val = float(ema(close_s, 200).iloc[-1])
-            rsi_val = float(rsi(close_s).iloc[-1])
-            macd_line = ema(close_s, 12) - ema(close_s, 26)
-            macd_cross_flag = bool(macd_line.diff().iloc[-1] > 0)
 
-            pct_up_val = float((df["Close"].pct_change() > 0.01).rolling(20).mean().iloc[-1] or 0.0)
-            atr_pct_val = float(((df["High"] - df["Low"]).rolling(14).mean().iloc[-1] or 0.0) / price)
+            # --- Scalar-safe values ---
+            price = close_s.iloc[-1].item() if hasattr(close_s.iloc[-1], "item") else float(close_s.iloc[-1])
+            ema50_val = ema(close_s, 50).iloc[-1].item()
+            ema200_val = ema(close_s, 200).iloc[-1].item()
+            rsi_val = rsi(close_s).iloc[-1].item()
+
+            macd_line = ema(close_s, 12) - ema(close_s, 26)
+            macd_diff_last = macd_line.diff().iloc[-1].item()
+            macd_cross_flag = bool(macd_diff_last > 0.0)
+
+            pct_up_series = (df["Close"].pct_change() > 0.01).rolling(20).mean()
+            pct_up_val = pct_up_series.iloc[-1].item() if hasattr(pct_up_series.iloc[-1], "item") else float(pct_up_series.iloc[-1])
+
+            atr_series = (df["High"] - df["Low"]).rolling(14).mean()
+            atr_mean_val = atr_series.iloc[-1].item()
+            atr_pct_val = atr_mean_val / price if price else 0.0
+
             vol_ratio_val = float(get_intraday_vol_ratio(ticker))
             spread_pct_val = float(get_spread_pct(ticker))
 
-            # --- Scalar-safe score calculation ---
-            trend_condition = (price > ema50_val) and (ema50_val > ema200_val)
-            score = sum([
-                trend_condition,
-                (rsi_val > 55),
-                macd_cross_flag,
-                (vol_ratio_val > VOLUME_MULT),
-                (pct_up_val > UP_PCT_DAYS),
-                (atr_pct_val > ATR_PCT_THRESHOLD),
-            ])
+            # --- Explicit comparisons (no chained) ---
+            trend_ok = bool((price > ema50_val) and (ema50_val > ema200_val))
+            rsi_ok = bool(rsi_val > 55.0)
+            macd_ok = bool(macd_cross_flag)
+            vol_ok = bool(vol_ratio_val > VOLUME_MULT)
+            up_ok = bool(pct_up_val > UP_PCT_DAYS)
+            atr_ok = bool(atr_pct_val > ATR_PCT_THRESHOLD)
+
+            score = int(trend_ok) + int(rsi_ok) + int(macd_ok) + int(vol_ok) + int(up_ok) + int(atr_ok)
+
+            if debug:
+                st.write(
+                    f"{ticker} → "
+                    f"price={price:.2f}({type(price).__name__}), ema50={ema50_val:.2f}, ema200={ema200_val:.2f}, "
+                    f"trend={trend_ok}, rsi={rsi_val:.1f}, macd_ok={macd_ok}, "
+                    f"vol×20={vol_ratio_val:.2f}, up1%20d={pct_up_val:.2f}, atr%={atr_pct_val*100:.2f}%"
+                )
 
             rows.append({
                 "Ticker": ticker,
@@ -170,11 +182,12 @@ st.sidebar.header("⚙️ Settings")
 user_tickers = st.sidebar.text_area("Tickers (comma-separated)", DEFAULT_TICKERS)
 tickers = [t.strip().upper() for t in user_tickers.split(",") if t.strip()]
 min_score = st.sidebar.slider("Minimum Score", 0, 6, DEFAULT_MIN_SCORE)
+debug_toggle = st.sidebar.checkbox("Show per-ticker debug", value=False)
 
 if st.sidebar.button("▶️ Run Screener"):
-    st.write(f"• ATR% ≥ {ATR_PCT_THRESHOLD*100:.2f}%  • Vol > {VOLUME_MULT}×  • UpDays ≥ {int(UP_PCT_DAYS*100)}%")
+    st.write(f"• ATR% ≥ {ATR_PCT_THRESHOLD*100:.2f}%  • Volume > {VOLUME_MULT}×  • UpDays ≥ {int(UP_PCT_DAYS*100)}%")
     with st.spinner("Running screener..."):
-        df = screen_stocks(tickers)
+        df = screen_stocks(tickers, debug=debug_toggle)
 
     if df.empty:
         st.warning("⚠️ No qualifying stocks found.")
@@ -183,4 +196,4 @@ if st.sidebar.button("▶️ Run Screener"):
         st.subheader(f"Top Candidates (Score ≥ {min_score})")
         st.dataframe(top_df, use_container_width=True)
 
-st.caption("✅ v10.3 — Series ambiguity fixed, scalar-safe trend condition, stable Alpaca integration.")
+st.caption("✅ v10.6 — all Series → scalars, bool() safe comparisons, optional debug output.")
