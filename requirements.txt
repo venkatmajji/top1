@@ -3,3 +3,4 @@ yfinance
 alpaca-py
 pandas
 python-dotenv
+ta>=0.10.2
