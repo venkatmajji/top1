@@ -22,6 +22,9 @@ import pandas as pd
 import yfinance as yf
 import streamlit as st
 
+st.title("📈 1Percent Stock Screener")
+st.write("Debug: App started running.")
+
 from alpaca.data.historical.stock import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest, StockLatestQuoteRequest
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
@@ -84,3 +87,4 @@ def spy_recent_return(minutes: int = 30) -> float:
         return 0.0
     recent = bars["Close"].pct_change().tail(minutes // 5)
     return float((recent + 1).prod() - 1)
+st.write("✅ End of script reached.")
