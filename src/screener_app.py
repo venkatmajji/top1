@@ -2,7 +2,7 @@ import streamlit as st
 import pandas as pd
 import logging
 import datetime
-from .indicators import calculate_indicators  # Should be implemented separately
+from indicators import calculate_indicators  # Should be implemented separately
 from .alpaca import AlpacaAPI  # Placeholder for Alpaca integration
 
 # Setup logging for diagnostics and live analysis
