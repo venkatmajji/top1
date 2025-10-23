@@ -48,7 +48,7 @@ def score_stock(symbol):
         )
         bars = client.get_stock_bars(request_params)
         df = bars.df
-        if df.empty or len(df) < 50:
+        if df.empty or len(df) < 20:
             raise ValueError("Insufficient data")
 
         # Adjust columns to lower case as Alpaca returns lowercase
