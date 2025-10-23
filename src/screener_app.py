@@ -44,6 +44,7 @@ def score_stock(symbol):
             timeframe=TimeFrame.Day,
             start=start_date,
             end=end_date,
+            feed='iex'  # Use IEX data feed explicitly
         )
         bars = client.get_stock_bars(request_params)
         df = bars.df
