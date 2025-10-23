@@ -2,8 +2,8 @@ import streamlit as st
 import pandas as pd
 import logging
 import datetime
-from indicators import calculate_indicators  # Should be implemented separately
-from alpaca import AlpacaAPI  # Placeholder for Alpaca integration
+from .indicators import calculate_indicators  # Should be implemented separately
+from .alpaca import AlpacaAPI  # Placeholder for Alpaca integration
 
 # Setup logging for diagnostics and live analysis
 logging.basicConfig(filename="screener_logs.log", level=logging.INFO,
