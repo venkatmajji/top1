@@ -1,92 +1,78 @@
-import os
+# screener_app.py
 import streamlit as st
-import yfinance as yf
 import pandas as pd
-from datetime import datetime
-from ta.momentum import RSIIndicator
-from ta.trend import EMAIndicator, MACD
+import asyncio
+from indicators import calculate_indicators  # Assume modularized indicators
+from alpaca import AlpacaAPI  # Placeholder for Alpaca integration
+import logging
+import datetime
 
-# -------------- Streamlit UI Setup --------------
-st.set_page_config(page_title="1% Screener", layout="centered")
-st.title("📈 1% Daily Screener")
+# Setup logging
+logging.basicConfig(filename='screener_logs.log', level=logging.INFO, 
+                    format="%(asctime)s - %(levelname)s - %(message)s")
 
-symbols = st.text_area("Enter comma-separated tickers:",
-                       value="AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,CRM,ADBE")
-symbols = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+st.set_page_config(page_title="1Percent Stock Screener", layout='wide')
 
-# -------------- Helper Functions --------------
-def download_data(symbol, days=30):
-    try:
-        df = yf.download(symbol, period=f"{days}d", interval="1d", progress=False)
-        if df.empty or "Close" not in df:
-            raise ValueError("No data returned")
-        return df
-    except Exception as e:
-        st.warning(f"⚠️ {symbol} error: {e}")
-        return None
+@st.cache_data(ttl=600)
+def load_market_data():
+    # Async fetch could be integrated here if supporting it
+    # For now, load cached CSV or API data synchronously
+    df = pd.read_csv('data/market_data.csv')  # Placeholder path
+    return df
 
-def calculate_score(data):
-    close = data["Close"]
+def main():
+    st.title("1Percent Intraday Stock Screener")
+    df = load_market_data()
 
-    rsi_val = RSIIndicator(close).rsi().iloc[-1]
-    ema50_val = EMAIndicator(close, window=50).ema_indicator().iloc[-1]
-    ema200_val = EMAIndicator(close, window=200).ema_indicator().iloc[-1]
-    macd_diff = MACD(close).macd_diff().iloc[-1]
+    # Sidebar: User configurable parameters for dynamic thresholds
+    st.sidebar.header("Filters and Parameters")
+    ema_fast = st.sidebar.slider("Fast EMA Length", min_value=10, max_value=100, value=50)
+    ema_slow = st.sidebar.slider("Slow EMA Length", min_value=50, max_value=300, value=200)
+    rsi_threshold = st.sidebar.slider("RSI Min Threshold", min_value=0, max_value=100, value=55)
+    macd_signal_filter = st.sidebar.checkbox("MACD > Signal?", value=True)
+    volume_spike_threshold = st.sidebar.slider("Volume Spike %", min_value=0.0, max_value=5.0, value=1.5)
+    atr_percent_threshold = st.sidebar.slider("ATR % Threshold", min_value=0.0, max_value=5.0, value=1.0)
+    min_score = st.sidebar.slider("Minimum Score to Screen", min_value=0, max_value=6, value=3)
 
-    score = 0
-    if close.iloc[-1] > ema50_val > ema200_val:
-        score += 1
-    if rsi_val > 55:
-        score += 1
-    if macd_diff > 0:
-        score += 1
+    # Calculate indicators modularly with parameters
+    indicators_df = calculate_indicators(
+        df, 
+        ema_fast=ema_fast, 
+        ema_slow=ema_slow, 
+        rsi_threshold=rsi_threshold,
+        volume_spike_pct=volume_spike_threshold,
+        atr_pct=atr_percent_threshold
+    )
 
-    # Volume > 20-day average
-    vol_today = data["Volume"].iloc[-1]
-    vol_avg = data["Volume"].rolling(20).mean().iloc[-1]
-    if vol_today > vol_avg:
-        score += 1
+    # Scoring logic - returns a score out of 6 based on filter matches
+    def score_row(row):
+        score = 0
+        score += 1 if row['EMA_Fast'] > row['EMA_Slow'] else 0
+        score += 1 if row['RSI'] > rsi_threshold else 0
+        score += 1 if (row['MACD'] > row['MACD_Signal']) if macd_signal_filter else True else 0
+        score += 1 if row['VolumeSpike'] > volume_spike_threshold else 0
+        score += 1 if row['ATR_Percent'] > atr_percent_threshold else 0
+        score += 1 if row['Percent_Up_Days'] > 50 else 0
+        return score
 
-    # % Up Days over 1%
-    pct_change = data["Close"].pct_change()
-    pct_up_days = (pct_change > 0.01).sum() / len(pct_change)
-    if pct_up_days > 0.3:
-        score += 1
+    indicators_df['Score'] = indicators_df.apply(score_row, axis=1)
 
-    # ATR %
-    atr = (data["High"] - data["Low"]).rolling(14).mean().iloc[-1]
-    atr_pct = atr / close.iloc[-1]
-    if atr_pct > 0.015:
-        score += 1
+    # Filter by minimum score
+    screened_df = indicators_df[indicators_df['Score'] >= min_score].copy()
+    st.write(f"Screened {len(screened_df)} stocks with score >= {min_score}")
 
-    return {
-        "Score": score,
-        "Price": close.iloc[-1],
-        "Vol×20": f"{vol_today / vol_avg:.1f}x",
-        "%Up1%(20d)": f"{pct_up_days * 100:.0f}%",
-        "ATR%": f"{atr_pct * 100:.1f}%"
-    }
+    # Display the screened results
+    st.dataframe(screened_df, height=600)
 
-# -------------- Screener Engine --------------
-def screen_stocks(symbols):
-    results = []
-    for sym in symbols:
-        data = download_data(sym)
-        if data is not None:
-            try:
-                metrics = calculate_score(data)
-                results.append({"Ticker": sym, **metrics})
-            except Exception as e:
-                st.warning(f"⚠️ {sym} error: {e}")
-    if not results:
-        st.error("No valid data returned.")
-        return pd.DataFrame()
-    return pd.DataFrame(results).sort_values("Score", ascending=False)
+    # Log screening event
+    logging.info(f"Screened {len(screened_df)} stocks at {datetime.datetime.now()} with params: "
+                 f"EMA({ema_fast},{ema_slow}), RSI>{rsi_threshold}, MACD filter={macd_signal_filter}, "
+                 f"Volume spike>{volume_spike_threshold}%, ATR>{atr_percent_threshold}%")
 
-# -------------- Display Results --------------
-if st.button("Run Screener"):
-    df = screen_stocks(symbols)
-    if not df.empty:
-        st.dataframe(df, use_container_width=True)
-    else:
-        st.info("No tickers met the criteria.")
+    # Placeholders for Alpaca trading signals
+    if st.button("Send Trades to Alpaca (Demo)"):
+        AlpacaAPI.submit_trades(screened_df)
+        st.success("Trade orders submitted successfully (simulated)")
+
+if __name__ == "__main__":
+    main()
