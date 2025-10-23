@@ -1,85 +1,95 @@
+# screener_app.py – 1% Upside Screener (final debugged version)
+
 import os
-import streamlit as st
 import pandas as pd
+import streamlit as st
 import yfinance as yf
+from datetime import datetime, timedelta
 from ta.trend import EMAIndicator, MACD
 from ta.momentum import RSIIndicator
 
-# -------------- Alpaca setup (optional, not required to run base screener) --------------
-ALPACA_KEY = os.getenv("ALPACA_KEY", st.secrets.get("alpaca_key"))
-ALPACA_SECRET = os.getenv("ALPACA_SECRET", st.secrets.get("alpaca_secret"))
+# ---------------------- Streamlit Config ----------------------
+st.set_page_config(page_title="1% Daily Screener", layout="centered")
+st.title("1% Daily Screener")
 
-# -------------- Indicator helpers --------------
-def ema(series, window):
-    return EMAIndicator(close=series, window=window).ema_indicator()
+# ---------------------- Ticker Input ----------------------
+symbols = st.text_area(
+    "Enter comma-separated tickers:",
+    value="AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,CRM,ADBE"
+).upper().split(",")
 
-def rsi(series, window=14):
-    return RSIIndicator(close=series, window=window).rsi()
+# ---------------------- Parameters ----------------------
+MIN_SCORE = 3
+ATR_PCT_THRESHOLD = 0.02
+VOLUME_MULT = 1.5
+UP_PCT_DAYS = 0.3
 
-def macd(series):
-    return MACD(close=series).macd_diff()
+# ---------------------- Screener Logic ----------------------
+def score_stock(symbol):
+    try:
+        df = yf.download(symbol, period="60d", interval="1d", progress=False)
+        if df.empty or len(df) < 50:
+            raise ValueError("Insufficient data")
 
-# -------------- Screener logic --------------
+        close = df["Close"]
+        volume = df["Volume"]
+
+        price = float(close.iloc[-1])
+        ema50 = float(EMAIndicator(close, window=50).ema_indicator().iloc[-1])
+        ema200 = float(EMAIndicator(close, window=200).ema_indicator().iloc[-1])
+        rsi_val = float(RSIIndicator(close).rsi().iloc[-1])
+        macd_line = MACD(close).macd()
+        macd_signal = MACD(close).macd_signal()
+
+        macd_cross = macd_line.iloc[-1] > macd_signal.iloc[-1]
+
+        avg_vol = volume.rolling(20).mean()
+        vol_ratio = float(volume.iloc[-1] / avg_vol.iloc[-1])
+
+        pct_up_1 = (df["Close"].pct_change() > 0.01).rolling(20).mean().iloc[-1]
+
+        atr = df["High"] - df["Low"]
+        atr_pct = float(atr.rolling(14).mean().iloc[-1] / price)
+
+        score = sum([
+            price > ema50 > ema200,
+            rsi_val > 55,
+            macd_cross,
+            vol_ratio > VOLUME_MULT,
+            pct_up_1 > UP_PCT_DAYS,
+            atr_pct > ATR_PCT_THRESHOLD
+        ])
+
+        return {
+            "Symbol": symbol,
+            "Score": score,
+            "Price": f"{price:.2f}",
+            "Vol×20": f"{vol_ratio:.1f}x",
+            "%Up1%(20d)": f"{pct_up_1 * 100:.0f}%",
+            "ATR%": f"{atr_pct * 100:.1f}%"
+        }
+
+    except Exception as e:
+        st.warning(f"⚠️ {symbol} error: {e}")
+        return None
+
+# ---------------------- Run Screener ----------------------
 def screen_stocks(symbols):
     results = []
-
     for symbol in symbols:
-        try:
-            df = yf.download(symbol, period="60d", interval="1d", progress=False)
-            if df.empty or "Close" not in df.columns:
-                st.warning(f"{symbol} has no data")
-                continue
+        result = score_stock(symbol.strip())
+        if result and result["Score"] >= MIN_SCORE:
+            results.append(result)
 
-            close_s = df["Close"].dropna()
-
-            # Convert to float using iloc[0] to avoid FutureWarnings
-            price      = float(close_s.iloc[-1])
-            ema50_val  = float(ema(close_s, 50).iloc[-1])
-            ema200_val = float(ema(close_s, 200).iloc[-1])
-            rsi_val    = float(rsi(close_s).iloc[-1])
-            macd_val   = float(macd(close_s).iloc[-1])
-
-            score = 0
-            if price > ema50_val > ema200_val:
-                score += 1
-            if rsi_val > 55:
-                score += 1
-            if macd_val > 0:
-                score += 1
-            # Add more criteria if needed
-
-            results.append({
-                "Ticker": symbol,
-                "Price": f"{price:.2f}",
-                "EMA50": f"{ema50_val:.2f}",
-                "EMA200": f"{ema200_val:.2f}",
-                "RSI": f"{rsi_val:.1f}",
-                "MACD": f"{macd_val:.2f}",
-                "Score": score
-            })
-
-        except Exception as e:
-            st.warning(f"\u26a0\ufe0f {symbol} error: {e}")
-            continue
-
-    if not results:
-        st.warning("No valid data returned.")
+    if results:
+        return pd.DataFrame(results).sort_values("Score", ascending=False)
+    else:
         return pd.DataFrame()
 
-    return pd.DataFrame(results).sort_values("Score", ascending=False)
+# ---------------------- Display ----------------------
+df = screen_stocks(symbols)
 
-# -------------- Streamlit UI --------------
-st.set_page_config(page_title="1% Screener", layout="centered")
-st.title("📊 1% Daily Screener")
-
-symbols = st.text_area("Enter comma-separated tickers:",
-                       value="AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,CRM,ADBE")
-symbol_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
-
-if st.button("Run Screener"):
-    with st.spinner("Analyzing tickers..."):
-        df = screen_stocks(symbol_list)
-        if not df.empty:
-            st.dataframe(df, use_container_width=True)
-        else:
-            st.warning("No tickers met the criteria.")
+if not df.empty:
+    st.dataframe(df, use_container_width=True)
+else:
+    st.info("No tickers met the criteria.")
