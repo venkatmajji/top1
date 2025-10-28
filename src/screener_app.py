@@ -122,7 +122,11 @@ def screen_stocks(symbols):
 if "trade_log" not in st.session_state:
     st.session_state.trade_log = []
 
-qty = st.number_input("Position size (shares)", min_value=1, value=1, step=1)
+# To hold per-ticker qty in session_state with default 1
+for symbol in symbols:
+    key = f"qty_{symbol}"
+    if key not in st.session_state:
+        st.session_state[key] = 1
 
 def place_order(symbol, qty, side):
     try:
@@ -149,13 +153,29 @@ if df.empty:
     st.error("No tickers met the criteria.")
 else:
     st.write("### Screener Results")
+
     for idx, row in df.iterrows():
-        col1, col2, col3 = st.columns([3, 1, 1])
-        col1.write(f"{row['Ticker']} (Score: {row['Score']}), Price: ${row['Price']}")
-        if col2.button(f"Buy {row['Ticker']}", key=f"buy_{row['Ticker']}"):
-            place_order(row['Ticker'], qty, OrderSide.BUY)
-        if col3.button(f"Sell {row['Ticker']}", key=f"sell_{row['Ticker']}"):
-            place_order(row['Ticker'], qty, OrderSide.SELL)
+        ticker = row['Ticker']
+        price = row['Price']
+        score = row['Score']
+
+        col_ticker, col_qty, col_value, col_buy, col_sell = st.columns([3, 1, 2, 1, 1])
+
+        col_ticker.write(f"{ticker} (Score: {score}), Price: ${price}")
+
+        qty_key = f"qty_{ticker}"
+        qty = col_qty.number_input(
+            label="", min_value=1, value=st.session_state[qty_key], key=qty_key
+        )
+        st.session_state[qty_key] = qty  # update session value
+
+        total_value = round(qty * price, 2)
+        col_value.write(f"Value: ${total_value}")
+
+        if col_buy.button(f"Buy", key=f"buy_{ticker}"):
+            place_order(ticker, qty, OrderSide.BUY)
+        if col_sell.button(f"Sell", key=f"sell_{ticker}"):
+            place_order(ticker, qty, OrderSide.SELL)
 
     st.write("### Trade Log")
     if st.session_state.trade_log:
