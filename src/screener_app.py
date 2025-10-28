@@ -5,6 +5,9 @@ from datetime import datetime, timedelta
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
 from alpaca.data.timeframe import TimeFrame
+from alpaca.trading.client import TradingClient
+from alpaca.trading.requests import MarketOrderRequest
+from alpaca.trading.enums import OrderSide, TimeInForce
 from ta.trend import EMAIndicator, MACD
 from ta.momentum import RSIIndicator
 from ta.volatility import AverageTrueRange
@@ -12,14 +15,13 @@ from spy_universe import get_spy_tickers
 
 # ------------------------- Config -------------------------
 st.set_page_config(page_title="1% Daily Screener", layout="centered")
-st.title("📈 1% Daily Screener with Alpaca Data")
+st.title("📈 1% Daily Screener with Alpaca Data and Manual Trading")
 
-# Alpaca API Keys from env or Streamlit secrets
+# Alpaca API Keys
 ALPACA_KEY = os.getenv("ALPACA_KEY", st.secrets.get("alpaca_key", ""))
 ALPACA_SECRET = os.getenv("ALPACA_SECRET", st.secrets.get("alpaca_secret", ""))
-
-# Alpaca Market Data Client
 client = StockHistoricalDataClient(ALPACA_KEY, ALPACA_SECRET)
+trading_client = TradingClient(ALPACA_KEY, ALPACA_SECRET, paper=True)  # paper trading
 
 # ------------------------- Parameters -------------------------
 MIN_SCORE = st.sidebar.slider("Minimum Score to Screen", 1, 6, 3)
@@ -30,26 +32,28 @@ ATR_PCT_THRESHOLD = 0.02
 spy_tickers = get_spy_tickers()
 
 # ------------------------- User Input -------------------------
-#symbols_input = st.text_area(
- #   "Enter comma-separated tickers:",
-    #value="AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,CRM,ADBE"
-  #  value=get_spy_tickers()
-#)
-
 use_spy = st.checkbox("Use all S&P 500 (SPY) tickers")
 if use_spy:
-    default_val = ",".join(get_spy_tickers())
+    default_val = ",".join(spy_tickers)
 else:
     default_val = "AAPL,MSFT,NVDA,AMZN,GOOGL"
 symbols_input = st.text_area("Enter comma-separated tickers:", value=default_val)
-
-
 symbols = [s.strip().upper() for s in symbols_input.split(",") if s.strip()]
+
+# Fix tickers with hyphen to dot for Alpaca compatibility
+def fix_special_tickers(symbols):
+    fixed_symbols = []
+    for sym in symbols:
+        if '-' in sym:
+            sym = sym.replace('-', '.')
+        fixed_symbols.append(sym)
+    return fixed_symbols
+
+symbols = fix_special_tickers(symbols)
 
 # ------------------------- Screener Function -------------------------
 def score_stock(symbol):
     try:
-        # Fetch last 60 days daily bars from Alpaca
         end_date = datetime.now()
         start_date = end_date - timedelta(days=60)
         request_params = StockBarsRequest(
@@ -57,20 +61,19 @@ def score_stock(symbol):
             timeframe=TimeFrame.Day,
             start=start_date,
             end=end_date,
-            feed='iex'  # Use IEX data feed explicitly
+            feed='iex'
         )
         bars = client.get_stock_bars(request_params)
         df = bars.df
         if df.empty or len(df) < 20:
             raise ValueError("Insufficient data")
 
-        # Adjust columns to lower case as Alpaca returns lowercase
         close = df['close']
         volume = df['volume']
         high = df['high']
         low = df['low']
 
-        # Calculate technical indicators
+        # Indicators
         ema50 = EMAIndicator(close, window=50).ema_indicator()
         ema200 = EMAIndicator(close, window=200).ema_indicator()
         rsi = RSIIndicator(close).rsi()
@@ -91,7 +94,7 @@ def score_stock(symbol):
         if macd_val > 0: score += 1
         if volume.iloc[-1] > volume.rolling(20).mean().iloc[-1] * VOLUME_MULT: score += 1
 
-        # Count % of up days > 1%
+        # % up days > 1%
         daily_returns = close.pct_change()
         up_1_pct_days = (daily_returns > 0.01).sum()
         if up_1_pct_days / len(daily_returns.dropna()) > UP_PCT_DAYS: score += 1
@@ -120,9 +123,30 @@ def screen_stocks(symbols):
             results.append(res)
     return pd.DataFrame(results).sort_values("Score", ascending=False) if results else pd.DataFrame()
 
-# ------------------------- Display Results -------------------------
+# ------------------------- Trading Functions -------------------------
+def place_order(symbol, qty, side):
+    try:
+        market_order_data = MarketOrderRequest(
+            symbol=symbol,
+            qty=qty,
+            side=side,
+            time_in_force=TimeInForce.GTC
+        )
+        trading_client.submit_order(market_order_data)
+        st.success(f"{side.capitalize()} order placed for {qty} shares of {symbol}")
+    except Exception as e:
+        st.error(f"Failed to place order for {symbol}: {e}")
+
+# ------------------------- Display and Manual Trading -------------------------
 df = screen_stocks(symbols)
 if df.empty:
     st.error("No tickers met the criteria.")
 else:
-    st.dataframe(df, use_container_width=True)
+    st.write("### Screener Results")
+    for idx, row in df.iterrows():
+        col1, col2, col3 = st.columns([3,1,1])
+        col1.write(f"{row['Ticker']} (Score: {row['Score']}), Price: ${row['Price']}")
+        if col2.button(f"Buy {row['Ticker']}", key=f"buy_{row['Ticker']}"):
+            place_order(row['Ticker'], qty=1, side=OrderSide.BUY)
+        if col3.button(f"Sell {row['Ticker']}", key=f"sell_{row['Ticker']}"):
+            place_order(row['Ticker'], qty=1, side=OrderSide.SELL)
