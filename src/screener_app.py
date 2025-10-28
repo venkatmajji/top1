@@ -21,7 +21,7 @@ st.title("📈 1% Daily Screener with Alpaca Data and Manual Trading")
 ALPACA_KEY = os.getenv("ALPACA_KEY", st.secrets.get("alpaca_key", ""))
 ALPACA_SECRET = os.getenv("ALPACA_SECRET", st.secrets.get("alpaca_secret", ""))
 client = StockHistoricalDataClient(ALPACA_KEY, ALPACA_SECRET)
-trading_client = TradingClient(ALPACA_KEY, ALPACA_SECRET, paper=True)  # paper trading
+trading_client = TradingClient(ALPACA_KEY, ALPACA_SECRET, paper=True)
 
 # ------------------------- Parameters -------------------------
 MIN_SCORE = st.sidebar.slider("Minimum Score to Screen", 1, 6, 3)
@@ -40,7 +40,6 @@ else:
 symbols_input = st.text_area("Enter comma-separated tickers:", value=default_val)
 symbols = [s.strip().upper() for s in symbols_input.split(",") if s.strip()]
 
-# Fix tickers with hyphen to dot for Alpaca compatibility
 def fix_special_tickers(symbols):
     fixed_symbols = []
     for sym in symbols:
@@ -73,7 +72,6 @@ def score_stock(symbol):
         high = df['high']
         low = df['low']
 
-        # Indicators
         ema50 = EMAIndicator(close, window=50).ema_indicator()
         ema200 = EMAIndicator(close, window=200).ema_indicator()
         rsi = RSIIndicator(close).rsi()
@@ -94,7 +92,6 @@ def score_stock(symbol):
         if macd_val > 0: score += 1
         if volume.iloc[-1] > volume.rolling(20).mean().iloc[-1] * VOLUME_MULT: score += 1
 
-        # % up days > 1%
         daily_returns = close.pct_change()
         up_1_pct_days = (daily_returns > 0.01).sum()
         if up_1_pct_days / len(daily_returns.dropna()) > UP_PCT_DAYS: score += 1
@@ -109,12 +106,10 @@ def score_stock(symbol):
             "%Up1%(20d)": f"{(up_1_pct_days / len(daily_returns.dropna()) * 100):.0f}%",
             "ATR%": f"{atr_pct * 100:.1f}%"
         }
-
     except Exception as e:
         st.warning(f"⚠️ {symbol} error: {e}")
         return None
 
-# ------------------------- Run Screener -------------------------
 def screen_stocks(symbols):
     results = []
     for sym in symbols:
@@ -124,6 +119,11 @@ def screen_stocks(symbols):
     return pd.DataFrame(results).sort_values("Score", ascending=False) if results else pd.DataFrame()
 
 # ------------------------- Trading Functions -------------------------
+if "trade_log" not in st.session_state:
+    st.session_state.trade_log = []
+
+qty = st.number_input("Position size (shares)", min_value=1, value=1, step=1)
+
 def place_order(symbol, qty, side):
     try:
         market_order_data = MarketOrderRequest(
@@ -133,7 +133,13 @@ def place_order(symbol, qty, side):
             time_in_force=TimeInForce.GTC
         )
         trading_client.submit_order(market_order_data)
-        st.success(f"{side.capitalize()} order placed for {qty} shares of {symbol}")
+        st.success(f"{side.capitalize()} order placed: {qty} shares of {symbol}")
+        st.session_state.trade_log.append({
+            "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "Ticker": symbol,
+            "Side": side,
+            "Quantity": qty
+        })
     except Exception as e:
         st.error(f"Failed to place order for {symbol}: {e}")
 
@@ -144,9 +150,15 @@ if df.empty:
 else:
     st.write("### Screener Results")
     for idx, row in df.iterrows():
-        col1, col2, col3 = st.columns([3,1,1])
+        col1, col2, col3 = st.columns([3, 1, 1])
         col1.write(f"{row['Ticker']} (Score: {row['Score']}), Price: ${row['Price']}")
         if col2.button(f"Buy {row['Ticker']}", key=f"buy_{row['Ticker']}"):
-            place_order(row['Ticker'], qty=1, side=OrderSide.BUY)
+            place_order(row['Ticker'], qty, OrderSide.BUY)
         if col3.button(f"Sell {row['Ticker']}", key=f"sell_{row['Ticker']}"):
-            place_order(row['Ticker'], qty=1, side=OrderSide.SELL)
+            place_order(row['Ticker'], qty, OrderSide.SELL)
+
+    st.write("### Trade Log")
+    if st.session_state.trade_log:
+        st.table(st.session_state.trade_log)
+    else:
+        st.write("No trades placed yet.")
