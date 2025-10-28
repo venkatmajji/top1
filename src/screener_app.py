@@ -8,6 +8,7 @@ from alpaca.data.timeframe import TimeFrame
 from ta.trend import EMAIndicator, MACD
 from ta.momentum import RSIIndicator
 from ta.volatility import AverageTrueRange
+from spy_universe import get_spy_tickers
 
 # ------------------------- Config -------------------------
 st.set_page_config(page_title="1% Daily Screener", layout="centered")
@@ -26,11 +27,23 @@ UP_PCT_DAYS = 0.3
 VOLUME_MULT = 1.5
 ATR_PCT_THRESHOLD = 0.02
 
+spy_tickers = get_spy_tickers()
+
 # ------------------------- User Input -------------------------
-symbols_input = st.text_area(
-    "Enter comma-separated tickers:",
-    value="AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,CRM,ADBE"
-)
+#symbols_input = st.text_area(
+ #   "Enter comma-separated tickers:",
+    #value="AAPL,MSFT,NVDA,AMZN,GOOGL,META,TSLA,AMD,CRM,ADBE"
+  #  value=get_spy_tickers()
+#)
+
+use_spy = st.checkbox("Use all S&P 500 (SPY) tickers")
+if use_spy:
+    default_val = ",".join(get_spy_tickers())
+else:
+    default_val = "AAPL,MSFT,NVDA,AMZN,GOOGL"
+symbols_input = st.text_area("Enter comma-separated tickers:", value=default_val)
+
+
 symbols = [s.strip().upper() for s in symbols_input.split(",") if s.strip()]
 
 # ------------------------- Screener Function -------------------------
