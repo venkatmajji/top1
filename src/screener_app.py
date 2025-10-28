@@ -122,7 +122,7 @@ def screen_stocks(symbols):
 if "trade_log" not in st.session_state:
     st.session_state.trade_log = []
 
-# To hold per-ticker qty in session_state with default 1
+# Initialize quantity values once per symbol
 for symbol in symbols:
     key = f"qty_{symbol}"
     if key not in st.session_state:
@@ -167,7 +167,7 @@ else:
         qty = col_qty.number_input(
             label="", min_value=1, value=st.session_state[qty_key], key=qty_key
         )
-        st.session_state[qty_key] = qty  # update session value
+        # Do NOT assign back st.session_state[qty_key] = qty here
 
         total_value = round(qty * price, 2)
         col_value.write(f"Value: ${total_value}")
